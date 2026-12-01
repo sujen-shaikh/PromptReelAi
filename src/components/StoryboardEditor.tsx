@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp, ImagePlus, MessageSquareText, Sparkles } from "lucide-react";
+import { useState } from "react";
 import type { Scene } from "../types";
-import { fallbackImage } from "../lib/generate";
 
 export default function StoryboardEditor({ scenes, onChange, onRegenerateImage }: { scenes: Scene[]; onChange: (scenes: Scene[]) => void; onRegenerateImage: (scene: Scene) => void }) {
+  const [imageStates, setImageStates] = useState<Record<string, "ready" | "error">>({});
   const update = (index: number, patch: Partial<Scene>) => onChange(scenes.map((scene, i) => i === index ? { ...scene, ...patch } : scene));
   const move = (index: number, direction: -1 | 1) => {
     const target = index + direction;
@@ -19,10 +20,26 @@ export default function StoryboardEditor({ scenes, onChange, onRegenerateImage }
         <span className="edit-hint"><Sparkles size={14} /> Make it yours</span>
       </div>
       <div className="scene-list">
-        {scenes.map((scene, index) => (
+        {scenes.map((scene, index) => {
+          const imageStatus = scene.imageError ? "error" : imageStates[scene.imageUrl];
+          return (
           <article className="scene-card" key={`${scene.sceneNumber}-${index}`}>
-            <div className="scene-art" style={{ backgroundImage: `linear-gradient(180deg,transparent 55%,rgba(0,0,0,.7)), url("${scene.imageUrl}")` }}>
-              <img src={scene.imageUrl} alt="" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = fallbackImage(index); }} />
+            <div className="scene-art">
+              {scene.imageUrl && <img
+                key={scene.imageUrl}
+                src={scene.imageUrl}
+                alt=""
+                className={imageStatus === "error" ? "scene-image-failed" : ""}
+                onLoad={() => setImageStates((states) => ({ ...states, [scene.imageUrl]: "ready" }))}
+                onError={(event) => {
+                  if (scene.imageFallbackUrl && event.currentTarget.src !== scene.imageFallbackUrl) {
+                    event.currentTarget.src = scene.imageFallbackUrl;
+                    return;
+                  }
+                  setImageStates((states) => ({ ...states, [scene.imageUrl]: "error" }));
+                }}
+              />}
+              {imageStatus !== "ready" && <span className="scene-image-status">{imageStatus === "error" ? scene.imageError || "Image unavailable · try again" : "Searching for scene image…"}</span>}
               <span className="scene-number">{String(index + 1).padStart(2, "0")}</span>
               <div className="scene-art-actions">
                 <button className="scene-icon-button" type="button" aria-label={`Regenerate scene ${index + 1} image`} onClick={() => onRegenerateImage(scene)}><ImagePlus size={15} /></button>
@@ -30,6 +47,9 @@ export default function StoryboardEditor({ scenes, onChange, onRegenerateImage }
               </div>
             </div>
             <div className="scene-copy">
+              {scene.imageCredit && <a className="scene-source-link" href={scene.imageCredit.sourceUrl} target="_blank" rel="noopener noreferrer" title={`${scene.imageCredit.title}${scene.imageCredit.creator ? ` by ${scene.imageCredit.creator}` : ""} · CC0`}>Image source: {scene.imageCredit.title || "CC0 image"} · CC0 ↗</a>}
+              <label className="scene-field-label" htmlFor={`scene-visual-${index}`}>VISUAL PROMPT</label>
+              <textarea id={`scene-visual-${index}`} className="scene-visual-prompt" aria-label={`Scene ${index + 1} visual prompt`} value={scene.imagePrompt} maxLength={1000} rows={2} onChange={(event) => update(index, { imagePrompt: event.target.value })} />
               <div className="scene-copy-heading"><span><MessageSquareText size={13} /> NARRATION</span><span className="scene-time">{scene.durationSeconds}s</span></div>
               <textarea aria-label={`Scene ${index + 1} narration`} value={scene.narrationText} maxLength={300} rows={3} onChange={(event) => update(index, { narrationText: event.target.value })} />
               <div className="scene-card-footer">
@@ -41,7 +61,8 @@ export default function StoryboardEditor({ scenes, onChange, onRegenerateImage }
               </div>
             </div>
           </article>
-        ))}
+          );
+        })}
       </div>
     </section>
   );

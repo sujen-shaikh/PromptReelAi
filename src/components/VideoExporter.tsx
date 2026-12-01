@@ -7,7 +7,7 @@ const chooseMimeType = () => {
   return candidates.find((mime) => MediaRecorder.isTypeSupported(mime)) ?? "";
 };
 
-export default function VideoExporter({ canvasRef, durationSeconds, onPlaybackStart, onPlaybackEnd }: { canvasRef: RefObject<HTMLCanvasElement | null>; durationSeconds: number; onPlaybackStart: () => void; onPlaybackEnd: () => void }) {
+export default function VideoExporter({ canvasRef, durationSeconds, ready, onPlaybackStart, onPlaybackEnd }: { canvasRef: RefObject<HTMLCanvasElement | null>; durationSeconds: number; ready: boolean; onPlaybackStart: () => void; onPlaybackEnd: () => void }) {
   const [progress, setProgress] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
@@ -94,11 +94,11 @@ export default function VideoExporter({ canvasRef, durationSeconds, onPlaybackSt
 
   return (
     <div className="export-area">
-      <button className="export-button" type="button" disabled={exporting} onClick={exportVideo}>
+      <button className="export-button" type="button" disabled={exporting || !ready} onClick={exportVideo}>
         {exporting ? <><LoaderCircle className="spin" size={17} /> Rendering {Math.round(progress)}%</> : <><Download size={17} /> Export video <Film size={15} /></>}
       </button>
       {exporting && <div className="export-progress"><span style={{ width: `${progress}%` }} /></div>}
-      <small>{exporting ? "Rendering on this device. Keep this tab open." : "MP4 if available, otherwise WebM"}</small>
+      <small>{exporting ? "Rendering on this device. Keep this tab open." : ready ? "MP4 if available, otherwise WebM" : "Waiting for all scene images to load"}</small>
       {error && <span className="export-error" role="alert">{error}</span>}
     </div>
   );

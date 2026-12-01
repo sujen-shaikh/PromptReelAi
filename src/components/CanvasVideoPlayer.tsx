@@ -1,7 +1,7 @@
 import { Maximize2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppSettings, AspectRatio, CaptionStyle, Scene, VoiceTone } from "../types";
-import { fallbackImage, getAspectDimensions } from "../lib/generate";
+import { getAspectDimensions } from "../lib/generate";
 import VideoExporter from "./VideoExporter";
 
 interface Props {
@@ -19,26 +19,36 @@ export default function CanvasVideoPlayer({ scenes, aspectRatio, captionStyle, v
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const imagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const failedImagesRef = useRef<Set<string>>(new Set());
   const [isPlaying, setIsPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [playerError, setPlayerError] = useState("");
+  const [imageRevision, setImageRevision] = useState(0);
   const dimensions = getAspectDimensions(aspectRatio);
   const totalDuration = useMemo(() => scenes.reduce((sum, scene) => sum + scene.durationSeconds, 0), [scenes]);
 
   useEffect(() => {
-    scenes.forEach((scene, index) => {
-      if (imagesRef.current.has(scene.imageUrl)) return;
+    scenes.forEach((scene) => {
+      if (!scene.imageUrl || imagesRef.current.has(scene.imageUrl) || failedImagesRef.current.has(scene.imageUrl)) return;
       const image = new Image();
       image.crossOrigin = "anonymous";
-      image.onload = () => { imagesRef.current.set(scene.imageUrl, image); };
-      image.onerror = () => {
-        const fallback = new Image();
-        fallback.crossOrigin = "anonymous";
-        fallback.onload = () => { imagesRef.current.set(scene.imageUrl, fallback); };
-        fallback.onerror = () => { imagesRef.current.set(scene.imageUrl, fallback); };
-        fallback.src = fallbackImage(index);
+      let usingFallback = false;
+      image.onload = () => {
+        failedImagesRef.current.delete(scene.imageUrl);
+        setImageRevision((revision) => revision + 1);
       };
+      image.onerror = () => {
+        if (!usingFallback && scene.imageFallbackUrl) {
+          usingFallback = true;
+          image.src = scene.imageFallbackUrl;
+          return;
+        }
+        imagesRef.current.delete(scene.imageUrl);
+        failedImagesRef.current.add(scene.imageUrl);
+        setImageRevision((revision) => revision + 1);
+      };
+      imagesRef.current.set(scene.imageUrl, image);
       image.src = scene.imageUrl;
     });
   }, [scenes]);
@@ -148,7 +158,7 @@ export default function CanvasVideoPlayer({ scenes, aspectRatio, captionStyle, v
     context.font = `600 ${width * 0.022}px Inter, Arial, sans-serif`;
     context.fillStyle = "rgba(255,255,255,.8)";
     context.fillText(title.slice(0, 40), width * 0.06, height * 0.07);
-  }, [currentTime, scenes, dimensions.width, dimensions.height, captionStyle, aspectRatio, title]);
+  }, [currentTime, scenes, dimensions.width, dimensions.height, captionStyle, aspectRatio, title, imageRevision]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -198,6 +208,10 @@ export default function CanvasVideoPlayer({ scenes, aspectRatio, captionStyle, v
   };
 
   const activeScene = scenes.find((_, index) => currentTime < scenes.slice(0, index + 1).reduce((sum, item) => sum + item.durationSeconds, 0)) ?? scenes[scenes.length - 1];
+  const imagesReady = scenes.every((scene) => {
+    const image = imagesRef.current.get(scene.imageUrl);
+    return Boolean(image?.complete && image.naturalWidth > 0);
+  });
 
   return (
     <section className="preview-section">
@@ -222,8 +236,9 @@ export default function CanvasVideoPlayer({ scenes, aspectRatio, captionStyle, v
           </div>
           <button type="button" className={`sound-toggle ${!muted ? "speaking" : ""}`} onClick={speakNarration} aria-label={muted ? "Play spoken narration" : "Stop spoken narration"}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
         </div>
-        <div className="preview-export-row"><div className="preview-caption"><span className="caption-swatch">Aa</span><span><strong>Captions on</strong><small>{captionStyle} · {aspectRatio}</small></span></div><VideoExporter canvasRef={canvasRef} durationSeconds={totalDuration} onPlaybackStart={() => { setCurrentTime(0); setIsPlaying(true); }} onPlaybackEnd={() => setIsPlaying(false)} /></div>
+        <div className="preview-export-row"><div className="preview-caption"><span className="caption-swatch">Aa</span><span><strong>Captions on</strong><small>{captionStyle} · {aspectRatio}</small></span></div><VideoExporter canvasRef={canvasRef} durationSeconds={totalDuration} ready={imagesReady} onPlaybackStart={() => { setCurrentTime(0); setIsPlaying(true); }} onPlaybackEnd={() => setIsPlaying(false)} /></div>
         {playerError && <p className="export-error player-error" role="alert">{playerError}</p>}
+        {activeScene && (activeScene.imageError || failedImagesRef.current.has(activeScene.imageUrl)) && <p className="export-error player-error" role="alert">{activeScene.imageError || "This scene image couldn't load. Regenerate its image and try again."}</p>}
         <p className="export-disclaimer">Your device’s voice plays through its speakers. Browser recording captures visuals and captions; speech audio is not embedded in exported video.</p>
       </div>
     </section>

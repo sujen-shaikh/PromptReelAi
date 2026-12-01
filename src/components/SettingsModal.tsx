@@ -94,6 +94,7 @@ export default function SettingsModal({ settings, onSave, onClose }: { settings:
           <option value="groq">Groq API</option>
           <option value="openrouter">OpenRouter API</option>
         </select>
+        <div className="privacy-note">Demo mode uses template narration. AI mode writes a prompt-specific storyboard. Scene art is searched from Openverse CC0-licensed images; exports animate still images rather than generating full-motion video clips.</div>
         {draft.provider !== "demo" && <>
           <label className="modal-label" htmlFor="api-key">API KEY</label>
           <div className="key-input-wrap"><input id="api-key" className="modal-input" type={showKey ? "text" : "password"} autoComplete="off" value={draft.apiKey} onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })} placeholder="Paste your API key" /><button type="button" className="key-toggle" onClick={() => setShowKey(!showKey)} aria-label={showKey ? "Hide API key" : "Show API key"}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>

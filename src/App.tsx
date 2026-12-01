@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight, CircleHelp, Clapperboard, Clock3, Film, FolderOpen, Layers3,
   Plus, Settings2, Sparkles, WandSparkles, X,
@@ -24,8 +24,6 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
-const delay = (milliseconds: number) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
-
 function App() {
   const [prompt, setPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
@@ -38,6 +36,7 @@ function App() {
     ...defaultSettings,
     ...readStorage<Partial<AppSettings>>(SETTINGS_KEY, {}),
   }));
+  const projectRef = useRef<Project | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [pipelineStage, setPipelineStage] = useState(0);
@@ -59,6 +58,7 @@ function App() {
 
   const saveProject = (next: Project) => {
     const saved = { ...next, updatedAt: Date.now() };
+    projectRef.current = saved;
     setProject(saved);
     setRecent((items) => [saved, ...items.filter((item) => item.id !== saved.id)].slice(0, 8));
   };
@@ -75,16 +75,14 @@ function App() {
     try {
       const generated = await createProject(prompt.trim(), aspectRatio, visualStyle, settings, settings.voiceLanguage);
       setPipelineStage(1);
-      const visualsPromise = resolveSceneVisuals(generated.scenes);
-      await delay(550);
-      setPipelineStage(2);
-      await delay(450);
-      setPipelineStage(3);
-      const scenes = await visualsPromise;
-      await delay(300);
+      const scenes = await resolveSceneVisuals(generated.scenes, generated.prompt, generated.aspectRatio);
       const complete = { ...generated, scenes, voiceTone, captionStyle };
       saveProject(complete);
-      setToast(settings.provider === "demo" ? "Your first cut is ready — made with free demo mode." : "Your AI-generated first cut is ready.");
+      const imageFailures = scenes.filter((scene) => scene.imageError).length;
+      const message = settings.provider === "demo"
+        ? "Storyboard ready. Demo mode uses template narration; add an AI script key for prompt-specific scenes."
+        : "Your prompt-specific storyboard is ready.";
+      setToast(imageFailures ? `${message} ${imageFailures} scene image${imageFailures === 1 ? "" : "s"} could not be matched; retry or edit their visual prompts.` : message);
       window.setTimeout(() => document.getElementById("your-story")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Something went wrong while making your video. Please try again.");
@@ -94,6 +92,7 @@ function App() {
   };
 
   const openProject = (saved: Project) => {
+    projectRef.current = saved;
     setProject(saved);
     setPrompt(saved.prompt);
     setAspectRatio(saved.aspectRatio);
@@ -103,21 +102,23 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const updateScenes = (scenes: Project["scenes"]) => {
-    if (project) saveProject({ ...project, scenes });
+  const updateScenes = (update: Project["scenes"] | ((scenes: Project["scenes"]) => Project["scenes"])) => {
+    const current = projectRef.current;
+    if (!current) return;
+    const scenes = typeof update === "function" ? update(current.scenes) : update;
+    saveProject({ ...current, scenes });
   };
 
   const regenerateImage = async (scene: Project["scenes"][number]) => {
     if (!project) return;
-    const [width, height] = project.aspectRatio === "9:16" ? [768, 1365] : project.aspectRatio === "1:1" ? [1024, 1024] : [1365, 768];
-    const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(scene.imagePrompt)}?width=${width}&height=${height}&nologo=true&seed=${Date.now()}`;
-    setToast(`Refreshing scene ${scene.sceneNumber}…`);
-    const [updated] = await resolveSceneVisuals([{ ...scene, imageUrl }]);
-    updateScenes(project.scenes.map((item) => item.sceneNumber === scene.sceneNumber ? updated : item));
-    setToast(updated.imageUrl === imageUrl ? `Scene ${scene.sceneNumber} has a fresh visual.` : "Image generation is rate-limited right now; a stock image was used instead.");
+    setToast(`Searching for free licensed images for scene ${scene.sceneNumber}…`);
+    const [updated] = await resolveSceneVisuals([scene], project.prompt, project.aspectRatio);
+    updateScenes((scenes) => scenes.map((item) => item.sceneNumber === scene.sceneNumber ? updated : item));
+    setToast(updated.imageError ?? `Found a new free image for scene ${scene.sceneNumber}.`);
   };
 
   const startNew = () => {
+    projectRef.current = null;
     setProject(null);
     setPrompt("");
     setAspectRatio("9:16");
@@ -157,8 +158,9 @@ function App() {
           <section className="hero-section">
             <div className="hero-badge"><span className="hero-sparkle"><Sparkles size={13} /></span> YOUR IDEA, IN MOTION <span className="badge-separator">·</span> ALWAYS FREE</div>
             <h1>Make something<br className="mobile-break" /> that <span>moves.</span></h1>
-            <p className="hero-description">One prompt in. A whole story out. Create a narrated, captioned video in minutes — right here in your browser.</p>
+            <p className="hero-description">Create a prompt-led storyboard video with free-licensed scene images, gentle motion and captions — right here in your browser.</p>
             <div className="hero-footnote"><span><span className="checkmark">✓</span> No account needed</span><span><span className="checkmark">✓</span> No watermark</span><span><span className="checkmark">✓</span> Your projects stay yours</span></div>
+            <p className="hero-note">Demo mode uses template narration. Add an AI script key in Settings for prompt-specific scenes. Images are searched from Openverse CC0; exports animate stills, not AI video clips.</p>
           </section>
 
           <PromptForm prompt={prompt} setPrompt={setPrompt} aspectRatio={aspectRatio} setAspectRatio={setAspectRatio} visualStyle={visualStyle} setVisualStyle={setVisualStyle} voiceTone={voiceTone} setVoiceTone={setVoiceTone} captionStyle={captionStyle} setCaptionStyle={setCaptionStyle} onGenerate={generate} busy={isGenerating} />
@@ -167,7 +169,7 @@ function App() {
 
           {project && !isGenerating && <div className="generated-workspace" id="your-story">
             <div className="generated-heading">
-              <div><span className="eyebrow"><span className="live-dot" /> YOUR VIDEO IS READY</span><h2>{project.title}</h2><p>{project.scenes.length} scenes <span>·</span> {project.scenes.reduce((sum, scene) => sum + scene.durationSeconds, 0)} seconds <span>·</span> {project.aspectRatio} format</p></div>
+              <div><span className="eyebrow"><span className="live-dot" /> YOUR STORYBOARD IS READY</span><h2>{project.title}</h2><p>{project.scenes.length} scenes <span>·</span> {project.scenes.reduce((sum, scene) => sum + scene.durationSeconds, 0)} seconds <span>·</span> {project.aspectRatio} format</p></div>
               <button className="make-another-button" onClick={startNew}><Plus size={15} /> New idea</button>
             </div>
             <div className="workspace-grid">

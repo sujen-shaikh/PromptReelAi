@@ -12,6 +12,13 @@ export interface Scene {
   durationSeconds: number;
   cameraMotion: CameraMotion;
   imageUrl: string;
+  imageFallbackUrl?: string;
+  imageError?: string;
+  imageCredit?: {
+    title: string;
+    creator: string | null;
+    sourceUrl: string;
+  };
 }
 
 export interface Project {
